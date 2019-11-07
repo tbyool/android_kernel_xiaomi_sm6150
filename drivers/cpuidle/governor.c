@@ -105,7 +105,7 @@ int cpuidle_register_governor(struct cpuidle_governor *gov)
  * cpuidle_governor_latency_req - Compute a latency constraint for CPU
  * @cpu: Target CPU
  */
-int cpuidle_governor_latency_req(unsigned int cpu)
+s64 cpuidle_governor_latency_req(unsigned int cpu)
 {
 	int global_req = pm_qos_request(PM_QOS_CPU_DMA_LATENCY);
 	struct device *device = get_cpu_device(cpu);
@@ -113,11 +113,11 @@ int cpuidle_governor_latency_req(unsigned int cpu)
 
 	/*
 	 * A zero device resume latency means no constraint with the version
-	 * of the PM QoS framework used by this kernel, so only take it into
-	 * account if it is nonzero.
+	 * of the PM QoS framework used by this kernel, so take the global
+	 * constraint into account in that case.
 	 */
-	if (device_req && device_req < global_req)
-		global_req = device_req;
+	if (!device_req || device_req > global_req)
+		device_req = global_req;
 
-	return global_req;
+	return (s64)device_req * NSEC_PER_USEC;
 }

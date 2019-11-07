@@ -1058,7 +1058,7 @@ exit:
 	cpu_unprepare(cluster, idx, true);
 
 	trace_cpu_idle_exit(idx, success);
-	dev->last_residency = ktime_us_delta(ktime_get(), start);
+	dev->last_residency_ns = ktime_to_ns(ktime_sub(ktime_get(), start));
 	local_irq_enable();
 
 	return idx;

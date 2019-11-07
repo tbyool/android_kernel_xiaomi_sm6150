@@ -1388,6 +1388,7 @@ static void update_history(struct cpuidle_device *dev, int idx)
 {
 	struct lpm_history *history = &per_cpu(hist, dev->cpu);
 	uint32_t tmr = 0;
+	uint32_t residency = ktime_to_us(dev->last_residency_ns);
 	struct lpm_cpu *lpm_cpu = per_cpu(cpu_lpm, dev->cpu);
 
 	if (!lpm_prediction_enabled && !lpm_cpu->lpm_prediction)
@@ -1399,11 +1400,11 @@ static void update_history(struct cpuidle_device *dev, int idx)
 		else
 			history->hptr--;
 
-		history->resi[history->hptr] += dev->last_residency;
+		history->resi[history->hptr] += residency;
 		history->htmr_wkup = 0;
 		tmr = 1;
 	} else
-		history->resi[history->hptr] = dev->last_residency;
+		history->resi[history->hptr] = residency;
 
 	history->mode[history->hptr] = idx;
 
@@ -1446,7 +1447,7 @@ exit:
 
 	cluster_unprepare(cpu->parent, cpumask, idx, true, end_time, success);
 	cpu_unprepare(cpu, idx, true);
-	dev->last_residency = ktime_us_delta(ktime_get(), start);
+	dev->last_residency_ns = ktime_to_ns(ktime_sub(ktime_get(), start));
 	update_history(dev, idx);
 	trace_cpu_idle_exit(idx, success);
 	if (lpm_prediction_enabled && cpu->lpm_prediction) {
