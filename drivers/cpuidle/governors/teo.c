@@ -380,6 +380,34 @@ static int teo_find_shallower_state(struct cpuidle_driver *drv,
 }
 
 /**
+ * teo_middle_of_bin - Get the middle of bin @idx.
+ * @idx: Index of the bin.
+ * @drv: cpuidle driver containing state data.
+ *
+ * Return the middle of the given bin in nanoseconds.
+ */
+static s64 teo_middle_of_bin(int idx, struct cpuidle_driver *drv)
+{
+	if (idx < drv->state_count - 1)
+		return (drv->states[idx].target_residency_ns +
+			drv->states[idx + 1].target_residency_ns) / 2;
+
+	return drv->states[idx].target_residency_ns;
+}
+
+/**
+ * teo_time_ok - Check if the given idle duration is acceptable.
+ * @duration_ns: Idle duration value to check.
+ *
+ * If the scheduler tick has been stopped, a shallower idle state should only
+ * be selected if the idle duration is at least the tick period long.
+ */
+static bool teo_time_ok(s64 duration_ns)
+{
+	return !tick_nohz_tick_stopped() || duration_ns >= TICK_NSEC;
+}
+
+/**
  * teo_select - Selects the next idle state to enter.
  * @drv: cpuidle driver containing state data.
  * @dev: Target CPU.
@@ -413,16 +441,28 @@ static int teo_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
 	 * states to choose from, the metrics need not be considered, so choose
 	 * the shallowest non-polling state and exit.
 	 */
-	if (drv->state_count < 3 && cpu_data->utilized) {
-		for (i = 0; i < drv->state_count; ++i) {
-			if (!dev->states_usage[i].disable &&
-			    !(drv->states[i].flags & CPUIDLE_FLAG_POLLING)) {
-				idx = idx0 = i;
-				duration_ns = tick_nohz_get_sleep_length(&delta_tick);
-				cpu_data->sleep_length_ns = duration_ns;
-				goto end;
-			}
-		}
+	if (drv->state_count == 2 && cpu_data->utilized) {
+		cpu_data->sleep_length_ns = tick_nohz_get_sleep_length(&delta_tick);
+		/* The CPU is utilized, so assume a short idle duration. */
+		duration_ns = teo_middle_of_bin(0, drv);
+		/*
+		 * If state 0 is enabled and it is not a polling one, select it
+		 * right away unless the scheduler tick has been stopped, in
+		 * which case care needs to be taken to leave the CPU in a deep
+		 * enough state in case it is not woken up any time soon after
+		 * all.  If state 1 is disabled, though, state 0 must be used
+		 * anyway.
+		 */
+		if ((!dev->states_usage[0].disable &&
+		     !(drv->states[0].flags & CPUIDLE_FLAG_POLLING) &&
+		     teo_time_ok(duration_ns)) ||
+		    dev->states_usage[1].disable)
+			idx = 0;
+		else /* Assume that state 1 is not a polling one and use it. */
+			idx = 1;
+
+		idx0 = idx;
+		goto end;
 	}
 
 	/*
@@ -601,10 +641,20 @@ static int teo_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
 
 	/*
 	 * If the CPU is being utilized over the threshold, choose a shallower
-	 * non-polling state to improve latency.
+	 * non-polling state to improve latency, unless the scheduler tick has
+	 * been stopped already and the shallower state's target residency is
+	 * not sufficiently large.
 	 */
-	if (cpu_data->utilized)
-		idx = teo_find_shallower_state(drv, dev, idx, duration_ns, true);
+	if (cpu_data->utilized) {
+		s64 span_ns;
+
+		i = teo_find_shallower_state(drv, dev, idx, duration_ns, true);
+		span_ns = teo_middle_of_bin(i, drv);
+		if (teo_time_ok(span_ns)) {
+			idx = i;
+			duration_ns = span_ns;
+		}
+	}
 
 	if (!idx)
 		goto out_tick;
