@@ -199,7 +199,6 @@ struct teo_bin {
  * @short_idles: Wakeups after short idle periods.
  * @tick_wakeup: Set if the last wakeup was by the scheduler tick.
  * @util_threshold: Threshold above which the CPU is considered utilized
- * @utilized: Whether the last sleep on the CPU happened while utilized
  */
 struct teo_cpu {
 	s64 sleep_length_ns;
@@ -210,7 +209,6 @@ struct teo_cpu {
 	unsigned int short_idles;
 	bool tick_wakeup;
 	unsigned long util_threshold;
-	bool utilized;
 };
 
 static DEFINE_PER_CPU(struct teo_cpu, teo_cpus);
@@ -429,19 +427,20 @@ static int teo_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
 	int idx0 = 0, idx = -1;
 	s64 duration_ns;
 	int i;
+	bool cpu_utilized;
 
 	if (dev->last_state_idx >= 0) {
 		teo_update(drv, dev);
 		dev->last_state_idx = -1;
 	}
 
-	cpu_data->utilized = teo_cpu_is_utilized(dev->cpu, cpu_data);
+	cpu_utilized = teo_cpu_is_utilized(dev->cpu, cpu_data);
 	/*
 	 * If the CPU is being utilized over the threshold and there are only 2
 	 * states to choose from, the metrics need not be considered, so choose
 	 * the shallowest non-polling state and exit.
 	 */
-	if (drv->state_count == 2 && cpu_data->utilized) {
+	if (drv->state_count == 2 && cpu_utilized) {
 		cpu_data->sleep_length_ns = tick_nohz_get_sleep_length(&delta_tick);
 		/* The CPU is utilized, so assume a short idle duration. */
 		duration_ns = teo_middle_of_bin(0, drv);
@@ -645,7 +644,7 @@ static int teo_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
 	 * been stopped already and the shallower state's target residency is
 	 * not sufficiently large.
 	 */
-	if (cpu_data->utilized) {
+	if (cpu_utilized) {
 		s64 span_ns;
 
 		i = teo_find_shallower_state(drv, dev, idx, duration_ns, true);
