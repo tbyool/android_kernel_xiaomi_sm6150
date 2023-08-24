@@ -382,7 +382,7 @@ static int __init cpu_input_boost_init(void)
 		goto unregister_handler;
 	}
 
-	thread = kthread_run_perf_critical(cpu_perf_mask,
+	thread = kthread_run_perf_critical(cpu_lp_mask,
 					   cpu_boost_thread,
 					   b, "cpu_boostd");
 	if (IS_ERR(thread)) {
