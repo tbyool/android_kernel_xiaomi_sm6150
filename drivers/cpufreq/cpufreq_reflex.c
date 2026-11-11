@@ -30,6 +30,11 @@
  *   util = max(1.25 * PELT, 1.25 * H), capped by uclamp_max
  *   freq >= s*(p * lambda)
  *
+ * On the performance (capacity-max) cluster, the speed floor is gated
+ * on sustained running time (N >= boost_sustain_us) so a tap or single
+ * frame that briefly wakes a big core does not jump the cluster and
+ * inflate frequency-scaled PELT utilization.
+ *
  * where s*(l) = argmin_s (P(s) + l) / s: behind with probability p,
  * work costs (P(s) + p * lambda) / s in energy plus latency per unit,
  * and s*(p * lambda) is the speed that minimizes it.  s*(0) is the most
@@ -72,7 +77,7 @@
 #define CPUFREQ_REFLEX_PROGNAME "Reflex CPUFreq Governor"
 #define CPUFREQ_REFLEX_AUTHOR   "Masahito Suzuki"
 
-#define CPUFREQ_REFLEX_VERSION  "0.4.0"
+#define CPUFREQ_REFLEX_VERSION  "0.4.1"
 
 /* SCHED_FLAG_SUGOV is private to kernel/sched/sched.h; hardcode here. */
 #define SCHED_FLAG_SUGOV	0x10000000
@@ -85,10 +90,20 @@
 #define RFX_LATENCY_WEIGHT_DEF	1000
 #define RFX_LATENCY_WEIGHT_LIM	100000
 
+/*
+ * The performance cluster also needs this much sustained running time
+ * (us) before the speed floor is allowed.  A lone burst after idle
+ * leaves N close to one sample interval, while a core that is genuinely
+ * busy settles several times higher.  0 allows the speed floor on the
+ * performance cluster unconditionally.
+ */
+#define RFX_BOOST_SUSTAIN_US_DEF	10000
+#define RFX_BOOST_SUSTAIN_US_LIM	200000
 struct rfx_tunables {
 	struct gov_attr_set	attr_set;
 	unsigned int		rate_limit_us;
 	unsigned int		latency_weight;	/* lambda, per mille of lambda_max */
+	unsigned int		boost_sustain_us;/* perf cluster: run time needed */
 };
 
 struct rfx_policy {
@@ -102,6 +117,7 @@ struct rfx_policy {
 	s64			freq_update_delay_ns;
 	s64			sample_delay_ns;	/* tau_min */
 	unsigned int		alpha_us;		/* tau_min, in us */
+	bool			perf_cluster;		/* capacity-max domain */
 	unsigned int		next_freq;
 	unsigned int		cached_raw_freq;
 
@@ -398,6 +414,49 @@ static void rfx_read_cppc(struct rfx_policy *rfx_pol)
 /************************ Measured demand ***********************/
 
 /*
+ * The performance cluster is the capacity-max frequency domain.  Compare
+ * the policy's capacity against every possible CPU, not the online set,
+ * so this stays right even if the little cluster initializes first at
+ * boot.  A device whose CPUs all share one capacity has no separate
+ * performance cluster and is left ungated.
+ */
+static bool rfx_is_perf_cluster(struct cpufreq_policy *policy)
+{
+	unsigned long cap = arch_scale_cpu_capacity(
+					cpumask_first(policy->related_cpus));
+	unsigned long max_cap = 0, min_cap = ~0UL;
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		unsigned long c = arch_scale_cpu_capacity(cpu);
+
+		max_cap = max(max_cap, c);
+		min_cap = min(min_cap, c);
+	}
+
+	return max_cap > min_cap && cap >= max_cap;
+}
+
+/*
+ * A speed floor on the performance cluster needs sustained running
+ * time behind it: N is the running time seen lately, and a lone burst
+ * after idle leaves it near one sample interval, while steady load
+ * builds several times that.  A jump in big-core frequency for a tap
+ * or one frame is not worth the frequency-scaled PELT feedback that
+ * keeps EAS choosing those cores.  sustain_us == 0 restores the
+ * unconditional speed floor for users who want it.
+ */
+static inline bool rfx_sustained(struct rfx_cpu *rfx_c,
+				 struct rfx_policy *rfx_pol,
+				 unsigned int sustain_us)
+{
+	if (!rfx_pol->perf_cluster || !sustain_us)
+		return true;
+
+	return rfx_c->N >= sustain_us;
+}
+
+/*
  * Close the interval since the last sample, on this CPU only: kcpustat
  * of a remote CPU would be read with this CPU's clock.  An interval of
  * a nohz idle simply closes on the first callback after the wakeup.
@@ -475,6 +534,10 @@ static unsigned int rfx_floor(struct rfx_cpu *rfx_c, unsigned long max_cap)
 	unsigned int floor, k = RFX_FLOOR_N - 1;
 
 	if (!rfx_active(rfx_c))
+		return 0;
+
+	if (!rfx_sustained(rfx_c, rfx_pol,
+			   READ_ONCE(rfx_pol->tunables->boost_sustain_us)))
 		return 0;
 
 	if (!rfx_c->censored) {
@@ -808,6 +871,26 @@ static ssize_t latency_weight_store(struct gov_attr_set *attr_set,
 
 static struct governor_attr latency_weight = __ATTR_RW(latency_weight);
 
+static ssize_t boost_sustain_us_show(struct gov_attr_set *attr_set, char *buf)
+{
+	return sprintf(buf, "%u\n", to_rfx_tunables(attr_set)->boost_sustain_us);
+}
+
+static ssize_t boost_sustain_us_store(struct gov_attr_set *attr_set,
+				      const char *buf, size_t count)
+{
+	struct rfx_tunables *tunables = to_rfx_tunables(attr_set);
+	unsigned int val;
+
+	if (kstrtouint(buf, 10, &val) || val > RFX_BOOST_SUSTAIN_US_LIM)
+		return -EINVAL;
+
+	WRITE_ONCE(tunables->boost_sustain_us, val);
+
+	return count;
+}
+
+static struct governor_attr boost_sustain_us = __ATTR_RW(boost_sustain_us);
 static ssize_t version_show(struct gov_attr_set *attr_set, char *buf)
 {
 	return sprintf(buf, "%s\n", CPUFREQ_REFLEX_VERSION);
@@ -818,6 +901,7 @@ static struct attribute *rfx_attrs[] = {
 	&version.attr,
 	&rfx_rate_limit_us.attr,
 	&latency_weight.attr,
+	&boost_sustain_us.attr,
 	NULL
 };
 
@@ -991,6 +1075,7 @@ static int rfx_init(struct cpufreq_policy *policy)
 	/* Default tunable values */
 	tunables->rate_limit_us = cpufreq_policy_transition_delay_us(policy);
 	tunables->latency_weight = RFX_LATENCY_WEIGHT_DEF;
+	tunables->boost_sustain_us = RFX_BOOST_SUSTAIN_US_DEF;
 
 	policy->governor_data = rfx_pol;
 	rfx_pol->tunables = tunables;
@@ -1053,6 +1138,7 @@ static int rfx_start(struct cpufreq_policy *policy)
 
 	rfx_update_rate_limit_us(rfx_pol);
 	rfx_speed_floors(rfx_pol);
+	rfx_pol->perf_cluster		= rfx_is_perf_cluster(policy);
 	rfx_pol->last_freq_update_time	= 0;
 	rfx_pol->next_freq		= 0;
 	rfx_pol->work_in_progress	= false;
