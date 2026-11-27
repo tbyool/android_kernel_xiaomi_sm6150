@@ -4,14 +4,8 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 
-#if defined (CONFIG_INITRAMFS_IGNORE_SKIP_FLAG) \
-	|| defined(CONFIG_CMDLINE_HWC_IS_SKU) \
-	|| defined(CONFIG_CMDLINE_HWC_IS_PRODUCT_SKU)
-#define ALTER_CMDLINE
-#endif
-
-#ifdef ALTER_CMDLINE
 #include <asm/setup.h>
+#include <linux/string.h>
 
 #ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
 #define INITRAMFS_STR_FIND "skip_initramf"
@@ -34,8 +28,51 @@
 
 static char proc_command_line[COMMAND_LINE_SIZE];
 
-static void proc_command_line_init(void) {
-	strcpy(proc_command_line, saved_command_line);
+static void cmdline_replace_token(char *buf, size_t cap,
+				  const char *old_tok, const char *new_tok)
+{
+	char *pos;
+	size_t old_len = strlen(old_tok);
+	size_t new_len = strlen(new_tok);
+	size_t cur_len;
+
+	while ((pos = strstr(buf, old_tok)) != NULL) {
+		cur_len = strlen(buf);
+		if (cur_len - old_len + new_len + 1 > cap)
+			break;
+		memmove(pos + new_len, pos + old_len,
+			cur_len - (size_t)(pos - buf) - old_len + 1);
+		memcpy(pos, new_tok, new_len);
+	}
+}
+
+static void cmdline_ensure_token(char *buf, size_t cap,
+				 const char *key_prefix, const char *kv)
+{
+	size_t cur_len, kv_len;
+
+	if (strstr(buf, key_prefix))
+		return;
+	cur_len = strlen(buf);
+	kv_len = strlen(kv);
+	if (cur_len + 1 + kv_len + 1 > cap)
+		return;
+	if (cur_len > 0 && buf[cur_len - 1] != ' ')
+		buf[cur_len++] = ' ';
+	memcpy(buf + cur_len, kv, kv_len + 1);
+}
+
+static void proc_command_line_init(void)
+{
+#ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
+	char *offset_addr;
+#endif
+#if defined(CONFIG_CMDLINE_HWC_IS_SKU) || defined(CONFIG_CMDLINE_HWC_IS_PRODUCT_SKU)
+	char *hwc_offset_addr;
+	char hwc_value[8] = "";
+#endif
+
+	strlcpy(proc_command_line, saved_command_line, sizeof(proc_command_line));
 
 #ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
 	char *offset_addr;
@@ -44,32 +81,57 @@ static void proc_command_line_init(void) {
 		memcpy(offset_addr, INITRAMFS_STR_REPLACE, INITRAMFS_STR_LEN);
 #endif
 
-#if defined(CONFIG_CMDLINE_HWC_IS_SKU) || defined(CONFIG_CMDLINE_HWC_IS_PRODUCT_SKU)
-    char* hwc_offset_addr;
-    char hwc_value[8] = "";
+	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
+			      "androidboot.verifiedbootstate=orange",
+			      "androidboot.verifiedbootstate=green");
+	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
+			      "androidboot.verifiedbootstate=yellow",
+			      "androidboot.verifiedbootstate=green");
+	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
+			      "androidboot.vbmeta.device_state=unlocked",
+			      "androidboot.vbmeta.device_state=locked");
+	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
+			      "androidboot.flash.locked=0",
+			      "androidboot.flash.locked=1");
+	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
+			      "androidboot.veritymode=disabled",
+			      "androidboot.veritymode=enforcing");
+	cmdline_ensure_token(proc_command_line, sizeof(proc_command_line),
+			     "androidboot.flash.locked=",
+			     "androidboot.flash.locked=1");
+	cmdline_ensure_token(proc_command_line, sizeof(proc_command_line),
+			     "androidboot.vbmeta.device_state=",
+			     "androidboot.vbmeta.device_state=locked");
+	cmdline_ensure_token(proc_command_line, sizeof(proc_command_line),
+			     "androidboot.veritymode=",
+			     "androidboot.veritymode=enforcing");
 
-    hwc_offset_addr = strstr(proc_command_line, HWC_STR_FIND);
+#if defined(CONFIG_CMDLINE_HWC_IS_SKU) || defined(CONFIG_CMDLINE_HWC_IS_PRODUCT_SKU)
+	hwc_offset_addr = strstr(proc_command_line, HWC_STR_FIND);
 #endif
 
 #ifdef CONFIG_CMDLINE_HWC_IS_SKU
-    if (hwc_offset_addr) {
-        memcpy(hwc_value, hwc_offset_addr + HWC_STR_LEN,
-               strstr(hwc_offset_addr + HWC_STR_LEN, " ") - (hwc_offset_addr + HWC_STR_LEN));
-        strcat(proc_command_line, SKU_STR_INSERT);
-        strcat(proc_command_line, hwc_value);
-    }
+	if (hwc_offset_addr) {
+		size_t len = min_t(size_t, strcspn(hwc_offset_addr + HWC_STR_LEN, " "),
+				   sizeof(hwc_value) - 1);
+		memcpy(hwc_value, hwc_offset_addr + HWC_STR_LEN, len);
+		hwc_value[len] = '\0';
+		strlcat(proc_command_line, SKU_STR_INSERT, sizeof(proc_command_line));
+		strlcat(proc_command_line, hwc_value, sizeof(proc_command_line));
+	}
 #endif
 
 #ifdef CONFIG_CMDLINE_HWC_IS_PRODUCT_SKU
-    if (hwc_offset_addr) {
-        memcpy(hwc_value, hwc_offset_addr + HWC_STR_LEN,
-               strstr(hwc_offset_addr + HWC_STR_LEN, " ") - (hwc_offset_addr + HWC_STR_LEN));
-        strcat(proc_command_line, PRODUCT_SKU_STR_INSERT);
-        strcat(proc_command_line, hwc_value);
-    }
+	if (hwc_offset_addr) {
+		size_t len = min_t(size_t, strcspn(hwc_offset_addr + HWC_STR_LEN, " "),
+				   sizeof(hwc_value) - 1);
+		memcpy(hwc_value, hwc_offset_addr + HWC_STR_LEN, len);
+		hwc_value[len] = '\0';
+		strlcat(proc_command_line, PRODUCT_SKU_STR_INSERT, sizeof(proc_command_line));
+		strlcat(proc_command_line, hwc_value, sizeof(proc_command_line));
+	}
 #endif
 }
-#endif
 
 #ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
 extern struct static_key_false susfs_is_fake_cmdline_or_bootconfig_buffer_set;
@@ -85,11 +147,7 @@ static int cmdline_proc_show(struct seq_file *m, void *v)
 		return 0;
 	}
 #endif
-#ifdef ALTER_CMDLINE
 	seq_printf(m, "%s\n", proc_command_line);
-#else
-	seq_printf(m, "%s\n", saved_command_line);
-#endif
 	return 0;
 }
 
@@ -107,9 +165,7 @@ static const struct file_operations cmdline_proc_fops = {
 
 static int __init proc_cmdline_init(void)
 {
-#ifdef ALTER_CMDLINE
 	proc_command_line_init();
-#endif
 
 	proc_create("cmdline", 0, NULL, &cmdline_proc_fops);
 	return 0;
