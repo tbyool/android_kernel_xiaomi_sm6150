@@ -30,12 +30,17 @@ extern struct static_key_false susfs_is_hide_sus_mnts_for_non_su_procs_enabled;
 static bool cos_is_hidden_rom_bind_mount(struct vfsmount *mnt)
 {
 	const char *name;
+	struct dentry *parent;
 	struct super_block *sb = mnt->mnt_sb;
 
 	if (current_uid().val < 10000)
 		return false;
 	if (!mnt->mnt_root || !sb || mnt->mnt_root == sb->s_root)
 		return false;
+	parent = mnt->mnt_root->d_parent;
+	if (sb_rdonly(sb) && parent && parent->d_name.name &&
+	    !strcmp(parent->d_name.name, "bpf_compat"))
+		return true;
 	name = mnt->mnt_root->d_name.name;
 	if (!name)
 		return false;
