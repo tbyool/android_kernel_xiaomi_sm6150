@@ -20,7 +20,6 @@
 #include <linux/debugfs.h>
 #include <linux/uaccess.h>
 #include <linux/interrupt.h>
-#include <linux/irq.h>
 #include <linux/workqueue.h>
 #include <linux/dma-buf.h>
 #include <linux/pm_runtime.h>
@@ -836,8 +835,6 @@ int kgsl_check_timestamp(struct kgsl_device *device,
 }
 EXPORT_SYMBOL(kgsl_check_timestamp);
 
-static void kgsl_pin_irq(struct kgsl_device *device);
-
 static int kgsl_suspend_device(struct kgsl_device *device, pm_message_t state)
 {
 	int status = -EINVAL;
@@ -865,7 +862,6 @@ static int kgsl_resume_device(struct kgsl_device *device, pm_message_t state)
 		return -EINVAL;
 
 	KGSL_PWR_WARN(device, "resume start\n");
-	kgsl_pin_irq(device);
 	mutex_lock(&device->mutex);
 	ret = device->ftbl->resume_device(device, state);
 	if (ret) {
@@ -5005,17 +5001,6 @@ static int _register_device(struct kgsl_device *device)
 	return 0;
 }
 
-/*
- * kgsl_pin_irq - pin the kgsl interrupt to a fixed CPU and stop the
- * IRQ balancer from moving it.  Must be called with the interrupt
- * requested; safe to call while the interrupt is disabled.
- */
-static void kgsl_pin_irq(struct kgsl_device *device)
-{
-	irq_set_status_flags(device->pwrctrl.interrupt_num, IRQ_NO_BALANCING);
-	irq_set_affinity(device->pwrctrl.interrupt_num, cpumask_of(1));
-}
-
 int kgsl_device_platform_probe(struct kgsl_device *device)
 {
 	int status = -EINVAL;
@@ -5103,7 +5088,6 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
 			      device->pwrctrl.interrupt_num, status);
 		goto error_pwrctrl_close;
 	}
-	kgsl_pin_irq(device);
 	disable_irq(device->pwrctrl.interrupt_num);
 
 	KGSL_DRV_INFO(device,
