@@ -236,17 +236,20 @@ config CPU_FREQ_GOV_REFLEX
 	select CPU_FREQ_GOV_ATTR_SET
 	select IRQ_WORK
 	help
-	  This governor combines interactive-style fast ramp-up with
-	  schedutil's scheduler utilization tracking.  It uses EWMA smoothing
-	  and trend-based load prediction for proactive frequency scaling.
+	  This governor is schedutil plus a measured fast path for rising
+	  load.  Each CPU measures, from its idle time and frequency scale,
+	  the demand it actually ran; an interval without any idle means the
+	  CPU is falling behind, and the governor then runs it at the speed
+	  that best trades latency against energy instead of waiting for
+	  PELT to ramp up.  Otherwise it keeps up with demand like schedutil,
+	  never below the most efficient speed when that is known.  Work on
+	  a CPU that has not been seen running lately is presumed behind, the
+	  more so the less it has run.
 
-	  When a CPU transitions from idle to busy, the governor instantly
-	  jumps to a configurable "hispeed" frequency (like the old
-	  interactive governor), then proportionally scales based on
-	  scheduler utilization data (like schedutil).
-
-	  Numerous sysfs tunables allow fine-grained control over the
-	  ramp-up behaviour, EWMA parameters, and idle thresholds.
+	  The speeds come from the Energy Model when one is registered,
+	  else from ACPI CPPC and a cube-law power model.  The latency_weight
+	  tunable sets the trade-off; the default 1000 runs work that is
+	  behind at the maximum frequency.
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called cpufreq_reflex.

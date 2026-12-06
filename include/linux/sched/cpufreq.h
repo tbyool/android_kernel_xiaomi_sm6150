@@ -42,10 +42,10 @@ unsigned long sugov_effective_cpu_perf(int cpu, unsigned long actual,
 				       unsigned long min, unsigned long max);
 void cpufreq_get_effective_util(int cpu, unsigned long boost,
 				unsigned long *out_util,
-				unsigned long *out_bw_min);
+				unsigned long *out_bw_min,
+				unsigned long *out_bw_max);
 bool cpufreq_cpu_dl_bw_exceeded(int cpu, unsigned long bw_min);
-bool cpufreq_cpu_uclamp_capped(int cpu);
-// cpufreq_scx_switched_all(void) removed for 4.19!!
+u64 cpufreq_pelt_decay(u64 val, u64 delta_ns);
 
 #endif /* CONFIG_CPU_FREQ */
 
