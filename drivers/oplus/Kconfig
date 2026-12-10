@@ -1,0 +1,21 @@
+menuconfig OPLUS_FEATURE
+	bool "OPLUS features support"
+	default y
+	help
+	  Enable OPLUS kernel features.
+
+if OPLUS_FEATURE
+
+config OPLUS_HEALTHINFO
+	bool "OPLUS Healthinfo monitoring"
+	default y
+	help
+	  Enable /proc/oplus_healthinfo monitoring nodes.
+
+config OPLUS_NANDSWAP
+	bool "OPLUS NANDSwap support"
+	default n
+	help
+	  Enable /proc/nandswap support.
+
+endif
