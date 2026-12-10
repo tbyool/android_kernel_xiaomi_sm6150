@@ -18,6 +18,7 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/sched.h>
+#include <linux/sched/rt.h>
 #include <linux/sched/stat.h>
 #include <linux/sched/cputime.h>
 #include <linux/sched/topology.h>
@@ -385,7 +386,7 @@ static int cpu_info_show(struct seq_file *m, void *v)
 	unsigned long scale_capacity = 0, last_capacity = 0;
 
 	for_each_possible_cpu(cpu) {
-		scale_capacity = arch_scale_cpu_capacity(cpu);
+		scale_capacity = arch_scale_cpu_capacity(NULL, cpu);
 		if (scale_capacity == last_capacity)
 			continue;
 		last_capacity = scale_capacity;
