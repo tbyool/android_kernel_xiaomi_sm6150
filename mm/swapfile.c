@@ -90,6 +90,10 @@ DEFINE_SPINLOCK(swap_avail_lock);
 
 struct swap_info_struct *swap_info[MAX_SWAPFILES];
 
+#if defined(CONFIG_OPLUS_NANDSWAP)
+struct swap_info_struct *nandswap_si;
+#endif
+
 static DEFINE_MUTEX(swapon_mutex);
 
 static DECLARE_WAIT_QUEUE_HEAD(proc_poll_wait);
@@ -933,11 +937,20 @@ int get_swap_pages(int n_goal, bool cluster, swp_entry_t swp_entries[])
 	int n_ret = 0;
 	int node;
 	int swap_ratio_off = 0;
+#if defined(CONFIG_OPLUS_NANDSWAP)
+	long nandswap_avail_pgs = 0;
+#endif
 
 	/* Only single cluster request supported */
 	WARN_ON_ONCE(n_goal > 1 && cluster);
 
+#if defined(CONFIG_OPLUS_NANDSWAP)
+	if (nandswap_si && !current_is_nswapoutd())
+		nandswap_avail_pgs = nandswap_si->pages - nandswap_si->inuse_pages;
+	avail_pgs = (atomic_long_read(&nr_swap_pages) - nandswap_avail_pgs) / nr_pages;
+#else
 	avail_pgs = atomic_long_read(&nr_swap_pages) / nr_pages;
+#endif
 	if (avail_pgs <= 0)
 		goto noswap;
 
@@ -956,7 +969,11 @@ start_over:
 	node = numa_node_id();
 	plist_for_each_entry_safe(si, next, &swap_avail_heads[node], avail_lists[node]) {
 
-		if (sysctl_swap_ratio && !swap_ratio_off) {
+		if (sysctl_swap_ratio && !swap_ratio_off
+#if defined(CONFIG_OPLUS_NANDSWAP)
+			&& !current_is_nswapoutd()
+#endif
+		) {
 			int ret;
 
 			spin_unlock(&swap_avail_lock);
@@ -978,6 +995,14 @@ start_over:
 		spin_unlock(&swap_avail_lock);
 start:
 		spin_lock(&si->lock);
+#if defined(CONFIG_OPLUS_NANDSWAP)
+		if ((current_is_nswapoutd() && !(si->flags & SWP_NANDSWAP)) ||
+			(!current_is_nswapoutd() && (si->flags & SWP_NANDSWAP))) {
+			spin_lock(&swap_avail_lock);
+			spin_unlock(&si->lock);
+			goto nextsi;
+		}
+#endif
 		if (!si->highest_bit || !(si->flags & SWP_WRITEOK)) {
 			spin_lock(&swap_avail_lock);
 			if (plist_node_empty(&si->avail_lists[node])) {
@@ -2505,6 +2530,12 @@ static void _enable_swap_info(struct swap_info_struct *p, int prio,
 	p->flags |= SWP_WRITEOK;
 	atomic_long_add(p->pages, &nr_swap_pages);
 	total_swap_pages += p->pages;
+#if defined(CONFIG_OPLUS_NANDSWAP)
+	if (p->prio == SWAP_NANDSWAP_PRIO) {
+		p->flags |= SWP_NANDSWAP;
+		nandswap_si = p;
+	}
+#endif
 
 	assert_spin_locked(&swap_lock);
 	/*
@@ -2623,6 +2654,10 @@ SYSCALL_DEFINE1(swapoff, const char __user *, specialfile)
 	atomic_long_sub(p->pages, &nr_swap_pages);
 	total_swap_pages -= p->pages;
 	p->flags &= ~SWP_WRITEOK;
+#if defined(CONFIG_OPLUS_NANDSWAP)
+	if (p->flags & SWP_NANDSWAP)
+		nandswap_si = NULL;
+#endif
 	spin_unlock(&p->lock);
 	spin_unlock(&swap_lock);
 
@@ -3386,6 +3421,10 @@ void si_swapinfo(struct sysinfo *val)
 {
 	unsigned int type;
 	unsigned long nr_to_be_unused = 0;
+#if defined(CONFIG_OPLUS_NANDSWAP)
+	unsigned long nandswap_free = 0;
+	unsigned long nandswap_total = 0;
+#endif
 
 	spin_lock(&swap_lock);
 	for (type = 0; type < nr_swapfiles; type++) {
@@ -3393,9 +3432,22 @@ void si_swapinfo(struct sysinfo *val)
 
 		if ((si->flags & SWP_USED) && !(si->flags & SWP_WRITEOK))
 			nr_to_be_unused += si->inuse_pages;
+#if defined(CONFIG_OPLUS_NANDSWAP)
+		if (si->flags & SWP_NANDSWAP) {
+			if ((si->flags & SWP_USED) && !(si->flags & SWP_WRITEOK))
+				nandswap_free = si->pages;
+			else
+				nandswap_free = si->pages - si->inuse_pages;
+			nandswap_total = si->pages;
+		}
+#endif
 	}
 	val->freeswap = atomic_long_read(&nr_swap_pages) + nr_to_be_unused;
 	val->totalswap = total_swap_pages + nr_to_be_unused;
+#if defined(CONFIG_OPLUS_NANDSWAP)
+	val->freeswap -= nandswap_free;
+	val->totalswap -= nandswap_total;
+#endif
 	spin_unlock(&swap_lock);
 }
 
