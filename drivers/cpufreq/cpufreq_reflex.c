@@ -93,7 +93,7 @@
  * GHz, around where the device settles under load; 1000 would hold a
  * stalled six-CPU policy at fmax.
  */
-#define RFX_LATENCY_WEIGHT_DEF	550
+#define RFX_LATENCY_WEIGHT_DEF	370
 #define RFX_LATENCY_WEIGHT_LIM	100000
 
 /*
