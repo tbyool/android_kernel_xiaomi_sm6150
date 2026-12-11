@@ -2866,7 +2866,9 @@ int smblib_set_prop_battery_slowly_charging(struct smb_charger *chg,
 int smblib_get_prop_battery_bq_input_suspend(struct smb_charger *chg,
 					union power_supply_propval *val)
 {
-	val->intval = chg->bq_input_suspend;
+	val->intval = chg->bq_input_suspend ||
+		(chg->chg_disable_votable &&
+		 get_effective_result(chg->chg_disable_votable));
 	return 0;
 }
 
@@ -10169,3 +10171,166 @@ int smblib_deinit(struct smb_charger *chg)
 
 	return 0;
 }
+
+static int oplus_mmi_charging_enable = 1;
+static int oplus_stop_charging_enable;
+static int oplus_cool_down;
+static int oplus_bcc_current;
+
+static void oplus_notify_batt_psy(void)
+{
+	struct power_supply *batt_psy = power_supply_get_by_name("battery");
+
+	if (batt_psy) {
+		power_supply_changed(batt_psy);
+		power_supply_put(batt_psy);
+	}
+}
+
+static void oplus_vote_chg_stop(const char *voter, bool stop)
+{
+	struct votable *chg_dis = find_votable("CHG_DISABLE");
+	struct votable *cp_dis = find_votable("CP_DISABLE");
+
+	if (chg_dis)
+		vote(chg_dis, voter, stop, 0);
+	if (cp_dis)
+		vote(cp_dis, voter, stop, 0);
+	oplus_notify_batt_psy();
+}
+
+static ssize_t mmi_charging_enable_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", oplus_mmi_charging_enable);
+}
+
+static ssize_t mmi_charging_enable_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 10, &val) == 0) {
+		oplus_mmi_charging_enable = !!val;
+		oplus_vote_chg_stop("OPLUS_MMI_VOTER", !oplus_mmi_charging_enable);
+	}
+	return count;
+}
+static DEVICE_ATTR(mmi_charging_enable, 0664,
+		mmi_charging_enable_show, mmi_charging_enable_store);
+
+static ssize_t stop_charging_enable_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", oplus_stop_charging_enable);
+}
+
+static ssize_t stop_charging_enable_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 10, &val) == 0) {
+		oplus_stop_charging_enable = !!val;
+		oplus_vote_chg_stop("OPLUS_STOP_VOTER", !!oplus_stop_charging_enable);
+	}
+	return count;
+}
+static DEVICE_ATTR(stop_charging_enable, 0664,
+		stop_charging_enable_show, stop_charging_enable_store);
+
+static ssize_t cool_down_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", oplus_cool_down);
+}
+
+static ssize_t cool_down_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 10, &val) == 0 && val >= 0) {
+		struct votable *fcc = find_votable("FCC");
+
+		oplus_cool_down = val;
+		if (fcc) {
+			if (val == 0) {
+				vote(fcc, "OPLUS_COOLDOWN_VOTER", false, 0);
+			} else {
+				int ua = val <= 2 ? 2500000 :
+					 val <= 4 ? 2000000 :
+					 val <= 6 ? 1500000 : 1000000;
+				vote(fcc, "OPLUS_COOLDOWN_VOTER", true, ua);
+			}
+		}
+		oplus_notify_batt_psy();
+	}
+	return count;
+}
+static DEVICE_ATTR(cool_down, 0664, cool_down_show, cool_down_store);
+
+static ssize_t bcc_current_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", oplus_bcc_current);
+}
+
+static ssize_t bcc_current_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 10, &val) == 0 && val >= 0) {
+		struct votable *fcc = find_votable("FCC");
+
+		oplus_bcc_current = val;
+		if (fcc) {
+			if (val == 0) {
+				vote(fcc, "OPLUS_BCC_VOTER", false, 0);
+			} else {
+				int ua = (val < 500 ? 500 : val) * 1000;
+				vote(fcc, "OPLUS_BCC_VOTER", true, ua);
+			}
+		}
+		oplus_notify_batt_psy();
+	}
+	return count;
+}
+static DEVICE_ATTR(bcc_current, 0664, bcc_current_show, bcc_current_store);
+
+static struct attribute *oplus_batt_attrs[] = {
+	&dev_attr_mmi_charging_enable.attr,
+	&dev_attr_stop_charging_enable.attr,
+	&dev_attr_cool_down.attr,
+	&dev_attr_bcc_current.attr,
+	NULL,
+};
+
+static const struct attribute_group oplus_batt_group = {
+	.attrs = oplus_batt_attrs,
+};
+
+static const struct attribute_group *oplus_batt_groups[] = {
+	&oplus_batt_group,
+	NULL,
+};
+
+static int __init oplus_chg_bridge_init(void)
+{
+	struct class *oplus_chg_class;
+	struct device *oplus_batt_dev;
+
+	oplus_chg_class = class_create(THIS_MODULE, "oplus_chg");
+	if (IS_ERR(oplus_chg_class))
+		return PTR_ERR(oplus_chg_class);
+
+	oplus_batt_dev = device_create_with_groups(oplus_chg_class, NULL, 0,
+			NULL, oplus_batt_groups, "battery");
+	if (IS_ERR(oplus_batt_dev)) {
+		class_destroy(oplus_chg_class);
+		return PTR_ERR(oplus_batt_dev);
+	}
+	return 0;
+}
+late_initcall(oplus_chg_bridge_init);
