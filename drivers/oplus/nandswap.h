@@ -8,7 +8,9 @@
 
 #include <linux/sched.h>
 #include <linux/mm.h>
+#ifndef LINUX_VERSION_CODE
 #include <linux/version.h>
+#endif
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 3, 0)
 #include <linux/pagewalk.h>
 #endif
