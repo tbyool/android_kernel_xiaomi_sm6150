@@ -5,6 +5,9 @@
 #include <linux/seq_file.h>
 
 #include <asm/setup.h>
+#include <linux/namei.h>
+#include <linux/path.h>
+#include <linux/sched.h>
 #include <linux/string.h>
 
 #ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
@@ -27,6 +30,8 @@
 #endif
 
 static char proc_command_line[COMMAND_LINE_SIZE];
+static char proc_command_line_sanitized[COMMAND_LINE_SIZE];
+static bool cmdline_sanitize_active;
 
 static void cmdline_replace_token(char *buf, size_t cap,
 				  const char *old_tok, const char *new_tok)
@@ -62,6 +67,24 @@ static void cmdline_ensure_token(char *buf, size_t cap,
 	memcpy(buf + cur_len, kv, kv_len + 1);
 }
 
+static bool cmdline_sanitize_enabled(void)
+{
+	struct path path;
+
+	if (cmdline_sanitize_active)
+		return true;
+
+	if (!current->fs)
+		return false;
+
+	if (!kern_path("/dev/__properties__", LOOKUP_FOLLOW, &path)) {
+		path_put(&path);
+		cmdline_sanitize_active = true;
+	}
+
+	return cmdline_sanitize_active;
+}
+
 static void proc_command_line_init(void)
 {
 #ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
@@ -80,37 +103,6 @@ static void proc_command_line_init(void)
 	if (offset_addr)
 		memcpy(offset_addr, INITRAMFS_STR_REPLACE, INITRAMFS_STR_LEN);
 #endif
-
-	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
-			      "androidboot.verifiedbootstate=orange",
-			      "androidboot.verifiedbootstate=green");
-	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
-			      "androidboot.verifiedbootstate=yellow",
-			      "androidboot.verifiedbootstate=green");
-	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
-			      "androidboot.vbmeta.device_state=unlocked",
-			      "androidboot.vbmeta.device_state=locked");
-	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
-			      "androidboot.flash.locked=0",
-			      "androidboot.flash.locked=1");
-	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
-			      "androidboot.veritymode=disabled",
-			      "androidboot.veritymode=enforcing");
-	cmdline_ensure_token(proc_command_line, sizeof(proc_command_line),
-			     "androidboot.flash.locked=",
-			     "androidboot.flash.locked=1");
-	cmdline_ensure_token(proc_command_line, sizeof(proc_command_line),
-			     "androidboot.vbmeta.device_state=",
-			     "androidboot.vbmeta.device_state=locked");
-	cmdline_ensure_token(proc_command_line, sizeof(proc_command_line),
-			     "androidboot.veritymode=",
-			     "androidboot.veritymode=enforcing");
-	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
-			      "androidboot.vbmeta.digest= ",
-			      "androidboot.vbmeta.digest=1376ab7eef4e0aa412854276492aa0c62fc02b963bab18603ae8e1f3f10b7f32 ");
-	cmdline_ensure_token(proc_command_line, sizeof(proc_command_line),
-			     "androidboot.vbmeta.digest=",
-			     "androidboot.vbmeta.digest=1376ab7eef4e0aa412854276492aa0c62fc02b963bab18603ae8e1f3f10b7f32");
 
 #if defined(CONFIG_CMDLINE_HWC_IS_SKU) || defined(CONFIG_CMDLINE_HWC_IS_PRODUCT_SKU)
 	hwc_offset_addr = strstr(proc_command_line, HWC_STR_FIND);
@@ -137,6 +129,47 @@ static void proc_command_line_init(void)
 		strlcat(proc_command_line, hwc_value, sizeof(proc_command_line));
 	}
 #endif
+
+	strlcpy(proc_command_line_sanitized, proc_command_line,
+		sizeof(proc_command_line_sanitized));
+	cmdline_replace_token(proc_command_line_sanitized,
+			      sizeof(proc_command_line_sanitized),
+			      "androidboot.verifiedbootstate=orange",
+			      "androidboot.verifiedbootstate=green");
+	cmdline_replace_token(proc_command_line_sanitized,
+			      sizeof(proc_command_line_sanitized),
+			      "androidboot.verifiedbootstate=yellow",
+			      "androidboot.verifiedbootstate=green");
+	cmdline_replace_token(proc_command_line_sanitized,
+			      sizeof(proc_command_line_sanitized),
+			      "androidboot.vbmeta.device_state=unlocked",
+			      "androidboot.vbmeta.device_state=locked");
+	cmdline_replace_token(proc_command_line_sanitized,
+			      sizeof(proc_command_line_sanitized),
+			      "androidboot.flash.locked=0",
+			      "androidboot.flash.locked=1");
+	cmdline_replace_token(proc_command_line_sanitized,
+			      sizeof(proc_command_line_sanitized),
+			      "androidboot.veritymode=disabled",
+			      "androidboot.veritymode=enforcing");
+	cmdline_ensure_token(proc_command_line_sanitized,
+			     sizeof(proc_command_line_sanitized),
+			     "androidboot.flash.locked=",
+			     "androidboot.flash.locked=1");
+	cmdline_ensure_token(proc_command_line_sanitized,
+			     sizeof(proc_command_line_sanitized),
+			     "androidboot.vbmeta.device_state=",
+			     "androidboot.vbmeta.device_state=locked");
+	cmdline_ensure_token(proc_command_line_sanitized,
+			     sizeof(proc_command_line_sanitized),
+			     "androidboot.veritymode=",
+			     "androidboot.veritymode=enforcing");
+	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
+			      "androidboot.vbmeta.digest= ",
+			      "androidboot.vbmeta.digest=1376ab7eef4e0aa412854276492aa0c62fc02b963bab18603ae8e1f3f10b7f32");
+	cmdline_ensure_token(proc_command_line, sizeof(proc_command_line),
+			     "androidboot.vbmeta.digest=",
+			     "androidboot.vbmeta.digest=1376ab7eef4e0aa412854276492aa0c62fc02b963bab18603ae8e1f3f10b7f32");
 }
 
 #ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
@@ -153,7 +186,9 @@ static int cmdline_proc_show(struct seq_file *m, void *v)
 		return 0;
 	}
 #endif
-	seq_printf(m, "%s\n", proc_command_line);
+	seq_printf(m, "%s\n",
+		   cmdline_sanitize_enabled() ? proc_command_line_sanitized :
+						proc_command_line);
 	return 0;
 }
 
