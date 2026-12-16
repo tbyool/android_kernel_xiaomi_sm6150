@@ -105,6 +105,12 @@ static void proc_command_line_init(void)
 	cmdline_ensure_token(proc_command_line, sizeof(proc_command_line),
 			     "androidboot.veritymode=",
 			     "androidboot.veritymode=enforcing");
+	cmdline_replace_token(proc_command_line, sizeof(proc_command_line),
+			      "androidboot.vbmeta.digest= ",
+			      "androidboot.vbmeta.digest=1376ab7eef4e0aa412854276492aa0c62fc02b963bab18603ae8e1f3f10b7f32 ");
+	cmdline_ensure_token(proc_command_line, sizeof(proc_command_line),
+			     "androidboot.vbmeta.digest=",
+			     "androidboot.vbmeta.digest=1376ab7eef4e0aa412854276492aa0c62fc02b963bab18603ae8e1f3f10b7f32");
 
 #if defined(CONFIG_CMDLINE_HWC_IS_SKU) || defined(CONFIG_CMDLINE_HWC_IS_PRODUCT_SKU)
 	hwc_offset_addr = strstr(proc_command_line, HWC_STR_FIND);
