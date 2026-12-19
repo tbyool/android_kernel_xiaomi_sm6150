@@ -118,7 +118,7 @@ static unsigned int sugov_get_lp_response_time_ms(void)
 			return lp_sg_policy->tunables->response_time_ms;
 	}
 
-	return sugov_calc_freq_response_ms(lp_policy);
+	return DIV_ROUND_UP(sugov_calc_freq_response_ms(lp_policy) * 6, 5);
 }
 
 static inline void sugov_update_response_time_mult(struct sugov_policy *sg_policy)
@@ -812,34 +812,22 @@ static ssize_t
 response_time_ms_store(struct gov_attr_set *attr_set, const char *buf, size_t count)
 {
 	struct sugov_tunables *tunables = to_sugov_tunables(attr_set);
-	struct sugov_policy *sg_policy = NULL, *sg;
+	struct sugov_policy *sg_policy;
 	unsigned int response_time_ms;
 
 	if (kstrtouint(buf, 10, &response_time_ms) || !response_time_ms)
 		return -EINVAL;
 
-	list_for_each_entry(sg, &attr_set->policy_list, tunables_hook) {
-		if (sg->tunables == tunables) {
-			sg_policy = sg;
+	/* XXX need special handling for high values? */
+
+	tunables->response_time_ms = response_time_ms;
+
+	list_for_each_entry(sg_policy, &attr_set->policy_list, tunables_hook) {
+		if (sg_policy->tunables == tunables) {
+			sugov_update_response_time_mult(sg_policy);
 			break;
 		}
 	}
-
-	if (!sg_policy)
-		return -EINVAL;
-
-	/*
-	 * Response time for the big cluster is always the value of the response
-	 * time for the little cluster multiplied by 3.
-	 */
-	if (cpu_lp_mask && !cpumask_empty(cpu_lp_mask) &&
-	    !cpumask_test_cpu(sg_policy->policy->cpu, cpu_lp_mask))
-		return -EINVAL;
-
-	tunables->response_time_ms = response_time_ms;
-	sugov_update_response_time_mult(sg_policy);
-
-	sugov_update_big_cluster_response_time(response_time_ms);
 
 	return count;
 }
@@ -1018,7 +1006,8 @@ static int sugov_init(struct cpufreq_policy *policy)
 	tunables->rate_limit_us = 2000;
 	if (cpu_lp_mask && !cpumask_empty(cpu_lp_mask) &&
 	    cpumask_test_cpu(policy->cpu, cpu_lp_mask)) {
-		tunables->response_time_ms = sugov_calc_freq_response_ms(policy);
+		tunables->response_time_ms =
+			DIV_ROUND_UP(sugov_calc_freq_response_ms(policy) * 6, 5);
 		sugov_update_big_cluster_response_time(tunables->response_time_ms);
 	} else {
 		unsigned int lp_resp = sugov_get_lp_response_time_ms();
