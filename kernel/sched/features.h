@@ -66,8 +66,12 @@
  */
 #define SCHED_FEAT_WAKEUP_PREEMPTION 1
 
-#define SCHED_FEAT_HRTICK 0
-#define SCHED_FEAT_HRTICK_DL 0
+/*
+ * Use high-resolution timers for precise slice/deadline expiry instead of
+ * waiting for the periodic tick, keeping preemption latency low.
+ */
+#define SCHED_FEAT_HRTICK 1
+#define SCHED_FEAT_HRTICK_DL 1
 
 /*
  * Decrement CPU capacity based on time not spent running tasks
