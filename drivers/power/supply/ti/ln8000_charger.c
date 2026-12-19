@@ -39,6 +39,10 @@
 #include "ln8000_charger.h"
 #include "cp_qc30.h"
 
+/* info/debug logs are very chatty (every ~100ms); off unless enabled */
+static bool ln8000_verbose;
+module_param_named(verbose, ln8000_verbose, bool, 0644);
+
 #define ln_err(fmt, ...)                \
 do {                                    \
     if (info->dev_role == LN_PRIMARY)   \
@@ -49,6 +53,7 @@ do {                                    \
 
 #define ln_info(fmt, ...)               \
 do {                                    \
+    if (!ln8000_verbose) break;         \
     if (info->dev_role == LN_PRIMARY)   \
         printk(KERN_INFO "ln8000@pri: %s: " fmt, __func__, ##__VA_ARGS__);  \
     else                                                                    \
@@ -57,6 +62,7 @@ do {                                    \
 
 #define ln_dbg(fmt, ...)                \
 do {                                    \
+    if (!ln8000_verbose) break;         \
     if (info->dev_role == LN_PRIMARY)   \
         printk(KERN_DEBUG "ln8000@pri: %s: " fmt, __func__, ##__VA_ARGS__); \
     else                                                                    \
