@@ -13,6 +13,7 @@
 #define pr_fmt(fmt)	"core_ctl: " fmt
 
 #include <linux/init.h>
+#include <linux/binfmts.h>
 #include <linux/cpu.h>
 #include <linux/cpumask.h>
 #include <linux/cpufreq.h>
@@ -95,6 +96,9 @@ static ssize_t store_min_cpus(struct cluster_data *state,
 {
 	unsigned int val;
 
+	if (task_is_booster(current))
+		return count;
+
 	if (sscanf(buf, "%u\n", &val) != 1)
 		return -EINVAL;
 
@@ -114,6 +118,9 @@ static ssize_t store_max_cpus(struct cluster_data *state,
 				const char *buf, size_t count)
 {
 	unsigned int val;
+
+	if (task_is_booster(current))
+		return count;
 
 	if (sscanf(buf, "%u\n", &val) != 1)
 		return -EINVAL;
@@ -136,6 +143,9 @@ static ssize_t store_offline_delay_ms(struct cluster_data *state,
 					const char *buf, size_t count)
 {
 	unsigned int val;
+
+	if (task_is_booster(current))
+		return count;
 
 	if (sscanf(buf, "%u\n", &val) != 1)
 		return -EINVAL;

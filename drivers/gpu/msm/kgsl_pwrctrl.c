@@ -12,6 +12,7 @@
  */
 
 #include <linux/export.h>
+#include <linux/binfmts.h>
 #include <linux/interrupt.h>
 #include <asm/page.h>
 #include <linux/pm_runtime.h>
@@ -632,6 +633,9 @@ static ssize_t kgsl_pwrctrl_max_pwrlevel_store(struct device *dev,
 	int ret;
 	unsigned int level = 0;
 
+	if (task_is_booster(current))
+		return count;
+
 	if (device == NULL)
 		return 0;
 
@@ -698,6 +702,9 @@ static ssize_t kgsl_pwrctrl_min_pwrlevel_store(struct device *dev,
 	struct kgsl_device *device = kgsl_device_from_dev(dev);
 	int ret;
 	unsigned int level = 0;
+
+	if (task_is_booster(current))
+		return count;
 
 	if (device == NULL)
 		return 0;
@@ -807,6 +814,9 @@ static ssize_t kgsl_pwrctrl_max_gpuclk_store(struct device *dev,
 	unsigned int val = 0;
 	int ret;
 
+	if (task_is_booster(current))
+		return count;
+
 	if (device == NULL)
 		return 0;
 
@@ -859,6 +869,9 @@ static ssize_t kgsl_pwrctrl_gpuclk_store(struct device *dev,
 	struct kgsl_pwrctrl *pwr;
 	unsigned int val = 0;
 	int ret, level;
+
+	if (task_is_booster(current))
+		return count;
 
 	if (device == NULL)
 		return 0;
@@ -1281,6 +1294,9 @@ static ssize_t kgsl_pwrctrl_min_clock_mhz_store(struct device *dev,
 	unsigned int freq;
 	struct kgsl_pwrctrl *pwr;
 
+	if (task_is_booster(current))
+		return count;
+
 	if (device == NULL)
 		return 0;
 
@@ -1321,6 +1337,9 @@ static ssize_t kgsl_pwrctrl_max_clock_mhz_store(struct device *dev,
 	struct kgsl_device *device = kgsl_device_from_dev(dev);
 	unsigned int val = 0;
 	int ret;
+
+	if (task_is_booster(current))
+		return count;
 
 	if (device == NULL)
 		return 0;
