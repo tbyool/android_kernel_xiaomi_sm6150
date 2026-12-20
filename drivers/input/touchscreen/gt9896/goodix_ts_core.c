@@ -1240,10 +1240,11 @@ static irqreturn_t goodix_ts_threadirq_func(int irq, void *data)
 	//pm_qos_update_request_timeout(&core_data->tp_qos_request, 500, us);
 
 #ifdef CONFIG_PM
-	if(core_data->tp_pm_suspend) {
+	if (core_data->tp_pm_suspend) {
+		pm_wakeup_event(&core_data->pdev->dev, 1000);
 		ts_info("device in suspend, wait to resume");
-		r = wait_for_completion_timeout(&core_data->pm_resume_completion, msecs_to_jiffies(300));
-		if(!r) {
+		r = wait_for_completion_timeout(&core_data->pm_resume_completion, msecs_to_jiffies(1000));
+		if (!r) {
 			ts_err("system can't finished resuming procedure");
 		}
 	}

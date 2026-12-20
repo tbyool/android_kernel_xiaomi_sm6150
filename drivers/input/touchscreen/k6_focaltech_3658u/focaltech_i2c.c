@@ -100,6 +100,7 @@ int fts_read(u8 * cmd, u32 cmdlen, u8 * data, u32 datalen)
 #if defined(CONFIG_PM) && FTS_PATCH_COMERR_PM
 	if (fts_data && fts_data->pm_suspend) {
 		FTS_ERROR("system suspend, don't transfer.");
+		mutex_unlock(&ts_data->bus_lock);
 		return -EACCES;
 	}
 #endif

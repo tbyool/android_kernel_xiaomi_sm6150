@@ -430,6 +430,7 @@ static int gsx_gesture_ist(struct goodix_ts_core *core_data,
 	}
 
 	if (gsx_type == 0xcc && core_data->double_wakeup) {
+		pm_wakeup_event(&core_data->pdev->dev, 1000);
 		ts_info("Gesture report DoubleClick, resume IC");
 		input_report_key(core_data->input_dev, KEY_WAKEUP, 1);
 		input_sync(core_data->input_dev);
