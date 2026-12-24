@@ -259,10 +259,11 @@ static enum hrtimer_restart lpm_hrtimer_cb(struct hrtimer *h)
 	return HRTIMER_NORESTART;
 }
 
-static void msm_pm_set_timer(uint32_t modified_time_us)
+static void msm_pm_set_timer(u64 modified_time_us)
 {
-	u64 modified_time_ns = modified_time_us * NSEC_PER_USEC;
-	ktime_t modified_ktime = ns_to_ktime(modified_time_ns);
+	ktime_t modified_ktime = ktime_set(
+			modified_time_us / USEC_PER_SEC,
+			(modified_time_us % USEC_PER_SEC) * NSEC_PER_USEC);
 
 	lpm_hrtimer.function = lpm_hrtimer_cb;
 	hrtimer_start(&lpm_hrtimer, modified_ktime, HRTIMER_MODE_REL_PINNED);
@@ -276,21 +277,24 @@ static int cpu_power_select(struct cpuidle_device *dev,
 							dev->cpu);
 	ktime_t delta_next;
 	s64 sleep_us = ktime_to_us(tick_nohz_get_sleep_length(&delta_next));
-	uint32_t modified_time_us = 0;
-	uint32_t next_event_us = 0;
+	u64 modified_time_us = 0;
+	u64 next_event_us = 0;
 	int i, idx_restrict;
 	uint32_t lvl_latency_us = 0;
-	uint32_t next_wakeup_us = (uint32_t)sleep_us;
+	u64 next_wakeup_us = 0;
 	uint32_t max_residency;
 	struct power_params *pwr_params;
+	s64 next_event;
 
 	if ((sleep_disabled && !cpu_isolated(dev->cpu)) ||
 	    is_reserved(dev->cpu) || sleep_us < 0)
 		return best_level;
 
 	idx_restrict = cpu->nlevels + 1;
-
-	next_event_us = (uint32_t)(ktime_to_us(get_next_event_time(dev->cpu)));
+	next_wakeup_us = (u64)sleep_us;
+	next_event = ktime_to_us(get_next_event_time(dev->cpu));
+	if (next_event > 0)
+		next_event_us = next_event;
 
 	for (i = 0; i < cpu->nlevels; i++) {
 		bool allow;
@@ -321,7 +325,8 @@ static int cpu_power_select(struct cpuidle_device *dev,
 
 		best_level = i;
 
-		if (next_event_us && next_event_us < sleep_us && !i)
+		if (next_event_us && next_event_us < (u64)sleep_us &&
+		    next_event_us > lvl_latency_us && !i)
 			modified_time_us = next_event_us - lvl_latency_us;
 		else
 			modified_time_us = 0;
@@ -333,8 +338,8 @@ static int cpu_power_select(struct cpuidle_device *dev,
 	if (modified_time_us)
 		msm_pm_set_timer(modified_time_us);
 
-	trace_cpu_power_select(best_level, sleep_us, latency_us, next_event_us);
-
+	trace_cpu_power_select(best_level, (u32)sleep_us, latency_us,
+			       (u32)next_event_us);
 	return best_level;
 }
 
@@ -365,6 +370,8 @@ static uint64_t get_cluster_sleep_time(struct lpm_cluster *cluster,
 	int cpu;
 	ktime_t next_event;
 	struct cpumask online_cpus_in_cluster;
+	ktime_t now;
+	s64 now_us;
 
 	if (!from_idle)
 		return ~0ULL;
@@ -381,8 +388,11 @@ static uint64_t get_cluster_sleep_time(struct lpm_cluster *cluster,
 			next_event = *next_event_c;
 	}
 
-	if (ktime_to_us(next_event) > ktime_to_us(ktime_get()))
-		return ktime_to_us(ktime_sub(next_event, ktime_get()));
+	now = ktime_get();
+	now_us = ktime_to_us(now);
+
+	if (ktime_to_us(next_event) > now_us)
+		return ktime_to_us(ktime_sub(next_event, now));
 	else
 		return 0;
 }
@@ -393,12 +403,12 @@ static int cluster_select(struct lpm_cluster *cluster, bool from_idle)
 	int i;
 	struct cpumask mask;
 	uint32_t latency_us = ~0U;
-	uint32_t sleep_us;
+	uint64_t sleep_us;
 
 	if (!cluster)
 		return -EINVAL;
 
-	sleep_us = (uint32_t)get_cluster_sleep_time(cluster, from_idle);
+	sleep_us = get_cluster_sleep_time(cluster, from_idle);
 
 	if (cpumask_and(&mask, cpu_online_mask, &cluster->child_cpus))
 		latency_us = pm_qos_request_for_cpumask(PM_QOS_CPU_DMA_LATENCY,
