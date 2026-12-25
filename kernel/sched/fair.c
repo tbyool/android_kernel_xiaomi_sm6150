@@ -13221,7 +13221,6 @@ static inline bool nohz_kick_needed(struct rq *rq, bool only_update)
 	struct sched_domain_shared *sds;
 	struct sched_domain *sd;
 	int nr_busy, i, cpu = rq->cpu;
-	bool kick = false;
 	cpumask_t cpumask;
 
 	if (unlikely(rq->idle_balance) && !only_update)
