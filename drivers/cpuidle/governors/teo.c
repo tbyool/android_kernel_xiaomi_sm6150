@@ -604,7 +604,7 @@ static int teo_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
 	 * shallow idle states regardless of the wakeup type, so the sleep
 	 * length need not be known in that case.
 	 */
-	if (!cpu_data->utilized && !tick_nohz_tick_stopped() &&
+	if (!cpu_utilized && !tick_nohz_tick_stopped() &&
 	    (!idx || drv->states[idx].target_residency_ns < RESIDENCY_THRESHOLD_NS) &&
 	    (2 * cpu_data->short_idles >= cpu_data->total ||
 	     latency_req < LATENCY_THRESHOLD_NS))
@@ -618,7 +618,7 @@ static int teo_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
 	 * update the selection to prevent the CPU from getting stuck in a
 	 * shallow idle state for too long.
 	 */
-	if (!cpu_data->utilized && tick_nohz_tick_stopped() &&
+	if (!cpu_utilized && tick_nohz_tick_stopped() &&
 	    duration_ns > SAFE_TIMER_RANGE_NS &&
 	    drv->states[idx].target_residency_ns < TICK_NSEC) {
 		/*
