@@ -32,7 +32,7 @@ done
 
 SECONDS=0 # builtin bash timer
 
-ZIPNAME="[AOSP]-Spiteful-sweet-$(date '+%Y%m%d-%H%M').zip"
+ZIPNAME="[SHRA]-Spiteful-sweet-$(date '+%Y%m%d-%H%M').zip"
 
 export KBUILD_BUILD_USER=vbajs
 export KBUILD_BUILD_HOST=tbyool
