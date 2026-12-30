@@ -49,13 +49,17 @@ module_param_named(fuse_boost, ht_fuse_boost, uint, 0664);
 static int fuse_debug;
 module_param_named(fuse_debug, fuse_debug, int, 0664);
 
-bool is_fg(int uid)
+#ifdef CONFIG_OPLUS_HEALTHINFO
+extern bool is_fg(int uid);
+#else
+static bool is_fg(int uid)
 {
 	bool ret = false;
 	if (uid == -555)
 	ret = true;
 	return ret;
 }
+#endif
 
 static inline bool fuse_can_boost(void)
 {
