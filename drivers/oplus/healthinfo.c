@@ -386,7 +386,7 @@ static int cpu_info_show(struct seq_file *m, void *v)
 	unsigned long scale_capacity = 0, last_capacity = 0;
 
 	for_each_possible_cpu(cpu) {
-		scale_capacity = arch_scale_cpu_capacity(NULL, cpu);
+		scale_capacity = arch_scale_cpu_capacity(cpu);
 		if (scale_capacity == last_capacity)
 			continue;
 		last_capacity = scale_capacity;
